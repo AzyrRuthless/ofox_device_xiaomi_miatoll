@@ -1,0 +1,17 @@
+Source Repository: kernel_xiaomi_sm6250
+Branch: 16
+Commit HEAD: 360304723c8d434eaba5dfd904b6a286d5988bbe
+Commit Subject: treewide: fix clang build warnings
+Defconfig: vendor/xiaomi/miatoll_defconfig
+Toolchain: Neutron clang version 24.0.0git (https://github.com/llvm/llvm-project.git f42c87ba2c70219b1f4ad1f031a5b6a1ea6603fb), Neutron LLD 24.0.0 (LLVM=1 LLVM_IAS=1)
+Linux Version Banner: Linux version 4.14.357-openela-kinesis-omega-r8.2 (Audemars@OFOX-Build) (Neutron clang version 24.0.0git, Neutron LLD 24.0.0) #1 SMP PREEMPT Tue Dec 8 23:28:52 WIB 2026
+
+Build Notes:
+- Exported strictly from tracked git HEAD (git archive HEAD).
+- Untracked KernelSU and NoMount directories/patches in the local source tree were excluded (CONFIG_KSU and CONFIG_NOMOUNT are not present in .config).
+- Dtbo overlays included: curtana-atoll-ab-idp-overlay.dtbo, excalibur-atoll-ab-idp-overlay.dtbo, gram-atoll-ab-idp-overlay.dtbo, joyeuse-atoll-ab-idp-overlay.dtbo.
+
+Artifacts (SHA256):
+83adc91d5ef5131652eec7cf13e48393dd5b500dc115a5b7fe04a5f11898c016  Image.gz (16535844 bytes)
+faa1fd3572a51d61eef291069d2e1d3988de17bada16b1d519d80538e040ef0a  dtb.img (330720 bytes, from cust-atoll-ab.dtb)
+101f7cf73da2ae282108c4b4281bd027b74dd20bbd2c626b1b2117bdd0fca6e9  dtbo.img (1050481 bytes)

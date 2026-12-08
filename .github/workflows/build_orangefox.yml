@@ -1,0 +1,481 @@
+name: Build OrangeFox Recovery (miatoll - fox_16.0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: "OrangeFox sync branch (passed to orangefox_sync.sh --branch)"
+        type: string
+        required: true
+        default: "16.0"
+      build_type:
+        description: "OrangeFox build type (FOX_BUILD_TYPE)"
+        type: choice
+        required: true
+        default: "Unofficial"
+        options:
+          - "Unofficial"
+          - "Beta"
+          - "Alpha"
+          - "Stable"
+      variant:
+        description: "Build variant tag (FOX_VARIANT)"
+        type: string
+        required: false
+        default: "FBEv2"
+      patch_version:
+        description: "Optional integer FOX_MAINTAINER_PATCH_VERSION"
+        type: string
+        required: false
+        default: ""
+      maintainer:
+        description: "Maintainer name (OF_MAINTAINER)"
+        type: string
+        required: false
+        default: "AzyrRuthless"
+      sync_jobs:
+        description: "repo sync clone concurrency"
+        type: choice
+        required: true
+        default: "8"
+        options:
+          - "4"
+          - "8"
+          - "12"
+      create_release:
+        description: "Publish artifacts to a GitHub Release"
+        type: boolean
+        required: false
+        default: true
+      send_to_telegram:
+        description: "Upload artifacts and status to Telegram (requires secrets)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: orangefox-miatoll-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build OrangeFox fox_16.0 (miatoll)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      MANIFEST_BRANCH: ${{ inputs.manifest_branch }}
+      DEVICE_NAME: miatoll
+      DEVICE_PATH: device/xiaomi/miatoll
+      GOCACHE: ${{ github.workspace }}/.go-build-cache
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+      - name: Checkout device tree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validate inputs and select workspace
+        id: ws
+        run: |
+          set -euo pipefail
+          if ! [[ "${MANIFEST_BRANCH}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid manifest_branch: ${MANIFEST_BRANCH}"
+            exit 1
+          fi
+
+          FOX_ROOT="${GITHUB_WORKSPACE}/OrangeFox"
+          FOX_DIR="${FOX_ROOT}/fox_${MANIFEST_BRANCH}"
+          mkdir -p "${FOX_DIR}"
+          echo "fox_root=${FOX_ROOT}" >> "${GITHUB_OUTPUT}"
+          echo "fox_dir=${FOX_DIR}" >> "${GITHUB_OUTPUT}"
+          echo "build_date=$(date -u +%Y%m%d-%H%M)" >> "${GITHUB_OUTPUT}"
+          echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Maximize free disk space
+        run: |
+          set -euo pipefail
+          sudo systemctl stop systemd-oomd 2>/dev/null || true
+          echo "=== Disk before cleanup ==="
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/* \
+            /usr/local/share/powershell \
+            /usr/share/miniconda \
+            /usr/local/google-cloud-sdk \
+            /usr/local/aws-cli \
+            /usr/local/aws-sam-cli \
+            /opt/az \
+            /usr/share/az_* \
+            /opt/microsoft \
+            /var/lib/docker \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /usr/local/graalvm || true
+          sudo apt-get clean || true
+          echo "=== Disk after cleanup ==="
+          df -h
+
+      - name: Configure swap, zswap, and runner OOM protection
+        run: |
+          set -euo pipefail
+          SWAPFILE=/swapfile
+          if [ "$(stat -c %d /mnt)" != "$(stat -c %d /)" ]; then
+            SWAPFILE=/mnt/swapfile
+          fi
+          SWAP_SIZE=32
+          AVAIL=$(df -BG --output=avail "$(dirname "${SWAPFILE}")" | tail -1 | tr -dc '0-9')
+          if [ "${AVAIL:-0}" -lt 40 ]; then
+            SWAP_SIZE=24
+          fi
+
+          sudo swapoff -a || true
+          sudo rm -f /swapfile /mnt/swapfile
+          sudo fallocate -l "${SWAP_SIZE}G" "${SWAPFILE}" || sudo dd if=/dev/zero of="${SWAPFILE}" bs=1M count=$((SWAP_SIZE * 1024)) status=none
+          sudo chmod 600 "${SWAPFILE}"
+          sudo mkswap -q "${SWAPFILE}" >/dev/null
+          sudo swapon -p 10 "${SWAPFILE}"
+
+          if sudo modprobe zram 2>/dev/null && [ -e /dev/zram0 ]; then
+            echo 6G | sudo tee /sys/block/zram0/disksize >/dev/null || true
+            sudo mkswap -q /dev/zram0 >/dev/null 2>&1 || true
+            sudo swapon -p 100 /dev/zram0 2>/dev/null || true
+          fi
+
+          sudo sysctl -w vm.swappiness=10 >/dev/null || true
+          if [ -e /sys/module/zswap/parameters/enabled ]; then
+            echo 1 | sudo tee /sys/module/zswap/parameters/enabled >/dev/null 2>&1 || true
+          fi
+
+          for p in $(pgrep -f 'Runner\.' || true); do
+            echo -1000 | sudo tee "/proc/${p}/oom_score_adj" >/dev/null || true
+          done
+          swapon --show
+          free -h
+
+      - name: Restore ccache and Go bootstrap caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.ws.outputs.fox_dir }}/out/ccache-of
+            ${{ github.workspace }}/.go-build-cache
+            ${{ steps.ws.outputs.fox_dir }}/out/soong/.bootstrap
+          key: ofox-${{ inputs.manifest_branch }}-miatoll-${{ github.run_id }}
+          restore-keys: |
+            ofox-${{ inputs.manifest_branch }}-miatoll-
+
+      - name: Install OrangeFox build dependencies
+        run: |
+          set -euo pipefail
+          sudo tee /etc/apt/apt.conf.d/99-ci-network >/dev/null <<'EOF'
+          Acquire::http::Timeout "30";
+          Acquire::https::Timeout "30";
+          Acquire::Retries "3";
+          Acquire::ForceIPv4 "true";
+          DPkg::Lock::Timeout "120";
+          EOF
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ccache python3-venv
+
+          TMP_SCRIPTS="$(mktemp -d)"
+          git clone --depth=1 https://gitlab.com/OrangeFox/misc/scripts.git -b master "${TMP_SCRIPTS}"
+          pushd "${TMP_SCRIPTS}" >/dev/null
+          if grep -q 'Installing GitHub CLI' setup/android_build_env.sh \
+             && grep -q '^sudo apt install -y gh$' setup/android_build_env.sh; then
+            sed -i '/^echo -e "Installing GitHub CLI"/,/^sudo apt install -y gh$/d' setup/android_build_env.sh
+          fi
+          sed -i 's/\bapt install\b/apt install --no-install-recommends/g' setup/android_build_env.sh
+          sed -i -E 's/^([[:space:]]*)(sudo )?curl /\1\2curl --connect-timeout 10 --max-time 120 --retry 3 /' setup/android_build_env.sh
+          sudo -E bash setup/android_build_env.sh
+          popd >/dev/null
+          rm -rf "${TMP_SCRIPTS}"
+
+          if ! command -v repo >/dev/null 2>&1; then
+            sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+            sudo chmod 755 /usr/local/bin/repo
+          fi
+
+      - name: Sync OrangeFox source tree
+        env:
+          FOX_ROOT: ${{ steps.ws.outputs.fox_root }}
+          FOX_DIR: ${{ steps.ws.outputs.fox_dir }}
+          SYNC_JOBS: ${{ inputs.sync_jobs }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_ACTOR_ID: ${{ github.actor_id }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "${GH_ACTOR}"
+          git config --global user.email "${GH_ACTOR_ID}+${GH_ACTOR}@users.noreply.github.com"
+          git config --global color.ui false
+          git config --global --add safe.directory '*'
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 60
+
+          rm -rf "${FOX_ROOT}/sync"
+          git clone --depth=1 https://gitlab.com/OrangeFox/sync.git -b master "${FOX_ROOT}/sync"
+          cd "${FOX_ROOT}/sync"
+          if grep -q "repo sync -c -j4 --no-clone-bundle --no-tags" orangefox_sync.sh; then
+            sed -i "s/repo sync -c -j4 --no-clone-bundle --no-tags/repo sync -c -j${SYNC_JOBS} --no-clone-bundle --no-tags/" orangefox_sync.sh
+          fi
+
+          attempt=1
+          max_attempts=3
+          while [[ ${attempt} -le ${max_attempts} ]]; do
+            echo "Manifest sync attempt ${attempt}/${max_attempts}..."
+            rc=0
+            timeout --foreground --kill-after=120 2400 \
+              ./orangefox_sync.sh --branch "${MANIFEST_BRANCH}" --path "${FOX_DIR}" || rc=$?
+            if [[ ${rc} -eq 0 ]]; then
+              echo "Manifest sync succeeded."
+              break
+            fi
+            if [[ ${attempt} -eq ${max_attempts} ]]; then
+              echo "::error::Manifest sync failed after ${max_attempts} attempts (rc=${rc})."
+              exit 1
+            fi
+            sleep $((attempt * 60))
+            attempt=$((attempt + 1))
+          done
+
+          rm -rf "${FOX_ROOT}/sync" "${FOX_DIR}/.repo"
+          df -h "${FOX_DIR}"
+
+      - name: Stage device tree and clone twrp.dependencies
+        env:
+          FOX_DIR: ${{ steps.ws.outputs.fox_dir }}
+        run: |
+          set -euo pipefail
+          rm -rf "${FOX_DIR}/${DEVICE_PATH}"
+          mkdir -p "${FOX_DIR}/${DEVICE_PATH}"
+          git -C "${GITHUB_WORKSPACE}" archive HEAD | tar -x -C "${FOX_DIR}/${DEVICE_PATH}"
+
+          DEPS_FILE="${FOX_DIR}/${DEVICE_PATH}/twrp.dependencies"
+          if [[ -f "${DEPS_FILE}" ]]; then
+            cd "${FOX_DIR}"
+            python3 - "${DEPS_FILE}" <<'EOF'
+          import json, os, subprocess, sys
+          REMOTES = {
+              "github": "https://github.com",
+              "gitlab": "https://gitlab.com",
+              "LineageOS": "https://github.com/LineageOS",
+              "OrangeFox": "https://gitlab.com/OrangeFox",
+              "TeamWin": "https://github.com/TeamWin",
+          }
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              deps = json.load(fh)
+          for dep in deps:
+              base = REMOTES.get(dep["remote"], dep["remote"]).rstrip("/")
+              url = f"{base}/{dep['repository']}"
+              if not url.endswith(".git"):
+                  url += ".git"
+              path = dep["target_path"]
+              branch = dep.get("branch", "master")
+              if os.path.exists(path):
+                  subprocess.run(["rm", "-rf", path], check=True)
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              subprocess.run(["git", "clone", "--depth=1", "--single-branch", "--branch", branch, url, path], check=True)
+          EOF
+          fi
+
+      - name: Apply non-fatal Soong memory tuning patch
+        env:
+          FOX_DIR: ${{ steps.ws.outputs.fox_dir }}
+        run: |
+          set -euo pipefail
+          python3 - "${FOX_DIR}/build/soong/ui/build/soong.go" <<'EOF'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if not p.is_file():
+              print(f"WARN: {p} not found; skipping Soong GOMEMLIMIT patch")
+              sys.exit(0)
+          src = p.read_text(encoding="utf-8")
+          if "GOMEMLIMIT" in src:
+              print("Soong already passes GOMEMLIMIT")
+              sys.exit(0)
+          anchor = "\tinvocationEnv := make(map[string]string)\n"
+          if src.count(anchor) != 1:
+              print("WARN: Soong anchor changed upstream; skipping optional GOMEMLIMIT patch")
+              sys.exit(0)
+          patch = (
+              anchor
+              + '\tfor _, k := range []string{"GOMEMLIMIT", "GOGC", "GOMAXPROCS"} {\n'
+              + '\t\tif v := os.Getenv(k); v != "" {\n'
+              + "\t\t\tinvocationEnv[k] = v\n"
+              + "\t\t}\n"
+              + "\t}\n"
+          )
+          p.write_text(src.replace(anchor, patch), encoding="utf-8")
+          print("Patched Soong invocationEnv for GOMEMLIMIT/GOGC/GOMAXPROCS")
+          EOF
+
+      - name: Build OrangeFox recovery image
+        env:
+          FOX_DIR: ${{ steps.ws.outputs.fox_dir }}
+          INPUT_BUILD_TYPE: ${{ inputs.build_type }}
+          INPUT_VARIANT: ${{ inputs.variant }}
+          INPUT_PATCH_VERSION: ${{ inputs.patch_version }}
+          INPUT_MAINTAINER: ${{ inputs.maintainer }}
+        run: |
+          set -eo pipefail
+          cd "${FOX_DIR}"
+          mkdir -p "${FOX_DIR}/out/ccache-of"
+
+          export LC_ALL="C.UTF-8"
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export FOX_BUILD_DEVICE="${DEVICE_NAME}"
+          export FOX_BUILD_TYPE="${INPUT_BUILD_TYPE}"
+          export FOX_VARIANT="${INPUT_VARIANT:-FBEv2}"
+          export OF_MAINTAINER="${INPUT_MAINTAINER:-AzyrRuthless}"
+          if [[ -n "${INPUT_PATCH_VERSION}" ]]; then
+            export FOX_MAINTAINER_PATCH_VERSION="${INPUT_PATCH_VERSION}"
+          fi
+
+          # Shell-only OrangeFox flags
+          export TARGET_DEVICE_ALT="curtana,joyeuse,gram,excalibur,miatoll"
+          export FOX_RECOVERY_SYSTEM_PARTITION="/dev/block/mapper/system"
+          export FOX_RECOVERY_VENDOR_PARTITION="/dev/block/mapper/vendor"
+          export FOX_USE_BASH_SHELL=1
+          export FOX_ASH_IS_BASH=1
+          export FOX_USE_TAR_BINARY=1
+          export FOX_USE_SED_BINARY=1
+          export FOX_USE_LZ4_BINARY=1
+          export FOX_USE_ZSTD_BINARY=1
+          export FOX_USE_XZ_UTILS=1
+          export FOX_USE_DATE_BINARY=1
+          export FOX_USE_NANO_EDITOR=1
+          export FOX_USE_FSCK_EROFS_BINARY=1
+          export FOX_USE_BUSYBOX_BINARY=1
+          export FOX_DELETE_AROMAFM=1
+          export FOX_VANILLA_BUILD=1
+          export FOX_ENABLE_APP_MANAGER=1
+
+          export USE_CCACHE=1
+          export CCACHE_EXEC="$(command -v ccache)"
+          export CCACHE_DIR="${FOX_DIR}/out/ccache-of"
+          export CCACHE_COMPRESS=1
+          export CCACHE_MAXSIZE=3000M
+          OF_CLANG="$(find "${FOX_DIR}/prebuilts/clang/host/linux-x86" -maxdepth 3 -path "*/bin/clang" -type f -executable 2>/dev/null | sort | tail -n1 || true)"
+          if [[ -n "${OF_CLANG}" ]]; then
+            export CCACHE_COMPILERCHECK="string:$("${OF_CLANG}" --version | head -n1)"
+          fi
+
+          export _JAVA_OPTIONS="-Xmx4g"
+          export GOMEMLIMIT="11GiB"
+          export GOGC="50"
+          export GOMAXPROCS="2"
+
+          set +u
+          source build/envsetup.sh
+          lunch twrp_miatoll-bp2a-eng || lunch twrp_miatoll-eng
+          mka -j"$(nproc)" adbd recoveryimage 2>&1 | tee "${GITHUB_WORKSPACE}/build.log"
+
+      - name: Collect artifacts and checksums
+        id: pkg
+        env:
+          FOX_DIR: ${{ steps.ws.outputs.fox_dir }}
+        run: |
+          set -euo pipefail
+          OUT_PROD="${FOX_DIR}/out/target/product/${DEVICE_NAME}"
+          ART_DIR="${GITHUB_WORKSPACE}/artifacts"
+          mkdir -p "${ART_DIR}"
+
+          shopt -s nullglob
+          FOX_FILES=("${OUT_PROD}"/OrangeFox-*.zip "${OUT_PROD}"/OrangeFox-*.img "${OUT_PROD}"/OrangeFox-*.md5)
+          if [[ ${#FOX_FILES[@]} -eq 0 ]] && [[ -f "${OUT_PROD}/recovery.img" ]]; then
+            cp -p "${OUT_PROD}/recovery.img" "${ART_DIR}/OrangeFox-${DEVICE_NAME}-recovery.img"
+          else
+            for f in "${FOX_FILES[@]}"; do
+              cp -p "${f}" "${ART_DIR}/"
+            done
+          fi
+
+          if [[ -z "$(ls -A "${ART_DIR}")" ]]; then
+            echo "::error::No OrangeFox artifacts found in ${OUT_PROD}"
+            exit 1
+          fi
+
+          cd "${ART_DIR}"
+          sha256sum * > SHA256SUMS.txt
+          md5sum * > MD5SUMS.txt
+          ls -lh "${ART_DIR}"
+          ZIP_NAME="$(ls -1 OrangeFox-*.zip 2>/dev/null | head -n1 || true)"
+          IMG_NAME="$(ls -1 OrangeFox-*.img 2>/dev/null | head -n1 || true)"
+          echo "zip_name=${ZIP_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "img_name=${IMG_NAME}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-miatoll-fox_${{ inputs.manifest_branch }}-${{ steps.ws.outputs.short_sha }}-${{ steps.ws.outputs.build_date }}
+          path: ${{ github.workspace }}/artifacts/*
+          retention-days: 14
+
+      - name: Upload logs on failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-miatoll-${{ steps.ws.outputs.short_sha }}
+          path: |
+            ${{ github.workspace }}/build.log
+            ${{ steps.ws.outputs.fox_dir }}/out/error.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish GitHub Release
+        if: success() && inputs.create_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_DATE: ${{ steps.ws.outputs.build_date }}
+          SHORT_SHA: ${{ steps.ws.outputs.short_sha }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+          VARIANT: ${{ inputs.variant }}
+          MAINTAINER: ${{ inputs.maintainer }}
+        run: |
+          set -euo pipefail
+          TAG="ofox-miatoll-${BUILD_DATE}-${SHORT_SHA}"
+          RELEASE_NOTES=$(printf "Automated OrangeFox fox_%s build for Xiaomi miatoll.\n- Build Type: %s\n- Variant: %s\n- Maintainer: %s\n- Commit: %s" \
+            "${MANIFEST_BRANCH}" "${BUILD_TYPE}" "${VARIANT}" "${MAINTAINER}" "${SHORT_SHA}")
+          gh release create "${TAG}" "${GITHUB_WORKSPACE}/artifacts/"* \
+            --title "OrangeFox fox_${MANIFEST_BRANCH} for miatoll (${BUILD_DATE})" \
+            --notes "${RELEASE_NOTES}" \
+            --prerelease
+
+      - name: Notify Telegram (optional)
+        if: inputs.send_to_telegram && always()
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+          BUILD_DATE: ${{ steps.ws.outputs.build_date }}
+          SHORT_SHA: ${{ steps.ws.outputs.short_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TG_TOKEN}" || -z "${TG_CHAT_ID}" ]]; then
+            echo "Telegram secrets not configured; skipping."
+            exit 0
+          fi
+          curl -fsS -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            -F "chat_id=${TG_CHAT_ID}" \
+            -F "text=OrangeFox fox_${MANIFEST_BRANCH} (miatoll) status: ${JOB_STATUS} | ${BUILD_DATE} (${SHORT_SHA}) | ${RUN_URL}" >/dev/null || true
+          if [[ "${JOB_STATUS}" == "success" ]]; then
+            for f in "${GITHUB_WORKSPACE}/artifacts/"*.zip "${GITHUB_WORKSPACE}/artifacts/"*.img; do
+              [[ -f "$f" ]] || continue
+              curl -fsS -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendDocument" \
+                -F "chat_id=${TG_CHAT_ID}" \
+                -F "document=@${f}" >/dev/null || true
+            done
+          fi

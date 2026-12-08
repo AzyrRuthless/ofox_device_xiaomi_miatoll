@@ -1,0 +1,6 @@
+*.swp
+*~
+.DS_Store
+out/
+build.log
+artifacts/
