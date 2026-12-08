@@ -42,4 +42,5 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.crypto.volume.filenames_mode=aes-256-cts \
     ro.crypto.volume.metadata.method=dm-default-key \
     ro.crypto.volume.options=::v2 \
-    ro.twrp.device.name=miatoll
+    ro.twrp.device.name=miatoll \
+    ro.twrp.support_ab_ota=false

@@ -42,6 +42,8 @@ if [ "${1:-}" = "$FDEVICE" ] || [ "${FOX_BUILD_DEVICE:-}" = "$FDEVICE" ]; then
     export FOX_DELETE_AROMAFM=1
     export FOX_VANILLA_BUILD=1
     export FOX_ENABLE_APP_MANAGER=1
+    export FOX_SETTINGS_ROOT_DIRECTORY="/data/recovery"
+    export FOX_MISCELLANEOUS_ROOT_DIRECTORY="/sdcard"
     export FOX_VARIANT="${FOX_VARIANT:-FBEv2}"
     export FOX_BUILD_TYPE="${FOX_BUILD_TYPE:-Unofficial}"
 

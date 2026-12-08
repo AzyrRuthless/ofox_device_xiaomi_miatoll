@@ -1,7 +1,15 @@
 # Recovery properties for Xiaomi SM6250 / SM7125 (miatoll)
+ro.product.board=atoll
+ro.board.platform=atoll
 ro.boot.dynamic_partitions=true
-ro.crypto.state=encrypted
-ro.crypto.type=file
+ro.boot.avb_version=1.0
+ro.boot.vbmeta.avb_version=1.0
+ro.adb.secure=0
+sys.usb.controller=a600000.dwc3
+sys.usb.rndis.func.name=rndis_bam
+sys.usb.rmnet.func.name=rmnet_bam
+persist.sys.isUsbOtgEnabled=true
+vendor.gatekeeper.disable_spu=true
 ro.crypto.volume.filenames_mode=aes-256-cts
 ro.crypto.volume.metadata.method=dm-default-key
 ro.crypto.volume.options=::v2
