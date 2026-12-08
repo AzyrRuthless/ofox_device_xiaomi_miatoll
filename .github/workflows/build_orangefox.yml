@@ -1,6 +1,9 @@
 name: Build OrangeFox Recovery (miatoll - fox_16.0)
 
 on:
+  push:
+    branches:
+      - "fox_16.0"
   workflow_dispatch:
     inputs:
       manifest_branch:
@@ -71,7 +74,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      MANIFEST_BRANCH: ${{ inputs.manifest_branch }}
+      MANIFEST_BRANCH: ${{ inputs.manifest_branch || '16.0' }}
       DEVICE_NAME: miatoll
       DEVICE_PATH: device/xiaomi/miatoll
       GOCACHE: ${{ github.workspace }}/.go-build-cache
@@ -173,9 +176,9 @@ jobs:
             ${{ steps.ws.outputs.fox_dir }}/out/ccache-of
             ${{ github.workspace }}/.go-build-cache
             ${{ steps.ws.outputs.fox_dir }}/out/soong/.bootstrap
-          key: ofox-${{ inputs.manifest_branch }}-miatoll-${{ github.run_id }}
+          key: ofox-${{ inputs.manifest_branch || '16.0' }}-miatoll-${{ github.run_id }}
           restore-keys: |
-            ofox-${{ inputs.manifest_branch }}-miatoll-
+            ofox-${{ inputs.manifest_branch || '16.0' }}-miatoll-
 
       - name: Install OrangeFox build dependencies
         run: |
@@ -212,7 +215,7 @@ jobs:
         env:
           FOX_ROOT: ${{ steps.ws.outputs.fox_root }}
           FOX_DIR: ${{ steps.ws.outputs.fox_dir }}
-          SYNC_JOBS: ${{ inputs.sync_jobs }}
+          SYNC_JOBS: ${{ inputs.sync_jobs || '8' }}
           GH_ACTOR: ${{ github.actor }}
           GH_ACTOR_ID: ${{ github.actor_id }}
         run: |
@@ -324,10 +327,10 @@ jobs:
       - name: Build OrangeFox recovery image
         env:
           FOX_DIR: ${{ steps.ws.outputs.fox_dir }}
-          INPUT_BUILD_TYPE: ${{ inputs.build_type }}
-          INPUT_VARIANT: ${{ inputs.variant }}
-          INPUT_PATCH_VERSION: ${{ inputs.patch_version }}
-          INPUT_MAINTAINER: ${{ inputs.maintainer }}
+          INPUT_BUILD_TYPE: ${{ inputs.build_type || 'Unofficial' }}
+          INPUT_VARIANT: ${{ inputs.variant || 'FBEv2' }}
+          INPUT_PATCH_VERSION: ${{ inputs.patch_version || '' }}
+          INPUT_MAINTAINER: ${{ inputs.maintainer || 'AzyrRuthless' }}
         run: |
           set -eo pipefail
           cd "${FOX_DIR}"
@@ -419,7 +422,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: OrangeFox-miatoll-fox_${{ inputs.manifest_branch }}-${{ steps.ws.outputs.short_sha }}-${{ steps.ws.outputs.build_date }}
+          name: OrangeFox-miatoll-fox_${{ inputs.manifest_branch || '16.0' }}-${{ steps.ws.outputs.short_sha }}-${{ steps.ws.outputs.build_date }}
           path: ${{ github.workspace }}/artifacts/*
           retention-days: 14
 
@@ -435,14 +438,14 @@ jobs:
           retention-days: 7
 
       - name: Publish GitHub Release
-        if: success() && inputs.create_release
+        if: ${{ success() && (github.event_name == 'push' || inputs.create_release) }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUILD_DATE: ${{ steps.ws.outputs.build_date }}
           SHORT_SHA: ${{ steps.ws.outputs.short_sha }}
-          BUILD_TYPE: ${{ inputs.build_type }}
-          VARIANT: ${{ inputs.variant }}
-          MAINTAINER: ${{ inputs.maintainer }}
+          BUILD_TYPE: ${{ inputs.build_type || 'Unofficial' }}
+          VARIANT: ${{ inputs.variant || 'FBEv2' }}
+          MAINTAINER: ${{ inputs.maintainer || 'AzyrRuthless' }}
         run: |
           set -euo pipefail
           TAG="ofox-miatoll-${BUILD_DATE}-${SHORT_SHA}"
