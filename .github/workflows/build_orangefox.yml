@@ -358,7 +358,6 @@ jobs:
           export FOX_USE_ZSTD_BINARY=1
           export FOX_USE_XZ_UTILS=1
           export FOX_USE_DATE_BINARY=1
-          export FOX_USE_NANO_EDITOR=1
           export FOX_USE_FSCK_EROFS_BINARY=1
           export FOX_USE_BUSYBOX_BINARY=1
           export FOX_DELETE_AROMAFM=1
