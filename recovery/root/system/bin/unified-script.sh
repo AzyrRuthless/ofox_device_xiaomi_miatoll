@@ -11,6 +11,9 @@ set_props() {
     resetprop "ro.build.product" "$device"
     resetprop "ro.product.device" "$device"
     resetprop "ro.vendor.product.device" "$device"
+    if [ -w /config/usb_gadget/g1/strings/0x409/product ]; then
+        echo "$model" > /config/usb_gadget/g1/strings/0x409/product
+    fi
 }
 
 project=$(getprop ro.boot.hwname)

@@ -29,5 +29,5 @@
 
 # Removable & internal storage
 /storage        auto    /data/media/0                                                   flags=display="Internal Storage";usermrf;backup=1;canencryptbackup;fsflags="bind,utf8";removable
-/usb_otg        auto    /dev/block/sdg1                             /dev/block/sdg4     flags=display="USB-Storage";storage;wipeingui;removable;fsflags="utf8"
+/usb_otg        auto    /dev/block/sdg1                             /dev/block/sdg      flags=display="USB-Storage";storage;wipeingui;removable;fsflags="utf8"
 /sdcard1        auto    /dev/block/mmcblk0p1                        /dev/block/mmcblk0  flags=display="MicroSD";storage;wipeingui;removable;fsflags="utf8"
