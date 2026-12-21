@@ -1,0 +1,147 @@
+name: Check OrangeFox Upstream & Auto Build
+
+on:
+  schedule:
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: "Force a build even if upstream commits match ci-state"
+        type: boolean
+        required: false
+        default: false
+      create_release:
+        description: "Publish artifacts to a GitHub Release"
+        type: boolean
+        required: false
+        default: true
+      send_to_telegram:
+        description: "Upload artifacts and status to Telegram (requires secrets)"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: ci-check-ofox-miatoll-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check OrangeFox upstream commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      should_build: ${{ steps.upstream.outputs.should_build }}
+
+    steps:
+      - name: Checkout device tree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check for active OrangeFox build
+        id: active_build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IN_PROGRESS="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow build_orangefox.yml --status in_progress --json databaseId -q 'length')"
+          QUEUED="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow build_orangefox.yml --status queued --json databaseId -q 'length')"
+          TOTAL=$((IN_PROGRESS + QUEUED))
+          echo "Active build_orangefox.yml runs: in_progress=${IN_PROGRESS}, queued=${QUEUED}"
+          if [[ "${TOTAL}" -gt 0 ]]; then
+            echo "active=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "active=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Fetch previous upstream state
+        if: steps.active_build.outputs.active != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          STATE_TMP="$(mktemp -d)"
+          trap 'rm -rf "${STATE_TMP}"' EXIT
+          AUTH_B64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          GIT_AUTH=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}")
+          REPO_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+
+          rm -f "${RUNNER_TEMP}/prev-upstream-state.json"
+          if git "${GIT_AUTH[@]}" clone --depth=1 --single-branch --branch ci-state "${REPO_URL}" "${STATE_TMP}/repo" 2>/dev/null; then
+            if [[ -f "${STATE_TMP}/repo/upstream-state.json" ]]; then
+              cp -f "${STATE_TMP}/repo/upstream-state.json" "${RUNNER_TEMP}/prev-upstream-state.json"
+              echo "Loaded previous upstream-state.json from ci-state."
+            else
+              echo "ci-state branch exists but upstream-state.json is missing."
+            fi
+          else
+            echo "No ci-state branch found yet; will treat as initial baseline."
+          fi
+
+      - name: Check OrangeFox upstream commits
+        id: upstream
+        env:
+          ACTIVE_BUILD: ${{ steps.active_build.outputs.active }}
+          FORCE_BUILD: ${{ inputs.force_build || false }}
+        run: |
+          set -euo pipefail
+          if [[ "${ACTIVE_BUILD}" == "true" ]]; then
+            MSG="### Upstream Check (orangefox / \`fox_16.0\`)"$'\n\n'"Skipped because an OrangeFox build is already queued or in progress."
+            echo "${MSG}"
+            echo "${MSG}" >> "${GITHUB_STEP_SUMMARY}"
+            echo "should_build=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          ARGS=(
+            check
+            --manifest-branch fox_16.0
+            --state-file "${RUNNER_TEMP}/prev-upstream-state.json"
+            --deps-file twrp.dependencies
+            --summary-file "${GITHUB_STEP_SUMMARY}"
+            --github-output "${GITHUB_OUTPUT}"
+          )
+          if [[ "${FORCE_BUILD}" == "true" ]]; then
+            ARGS+=(--force)
+          fi
+          python3 .github/scripts/upstream_check.py "${ARGS[@]}"
+
+      - name: Prune old checker runs
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh run list --repo "${GITHUB_REPOSITORY}" --workflow ci.yml --status completed -L 200 --json databaseId -q '.[].databaseId' \
+            | tail -n +21 \
+            | while read -r run_id; do
+                [[ -n "${run_id}" ]] || continue
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" >/dev/null 2>&1 || true
+              done
+
+  build:
+    name: Build OrangeFox on upstream update
+    needs: check
+    if: ${{ needs.check.outputs.should_build == 'true' }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/build_orangefox.yml
+    with:
+      manifest_branch: "16.0"
+      build_type: "Unofficial"
+      variant: "FBEv2"
+      maintainer: "AzyrRuthless"
+      sync_jobs: "8"
+      create_release: ${{ github.event_name == 'schedule' || inputs.create_release }}
+      send_to_telegram: ${{ github.event_name == 'workflow_dispatch' && inputs.send_to_telegram }}
+    secrets: inherit

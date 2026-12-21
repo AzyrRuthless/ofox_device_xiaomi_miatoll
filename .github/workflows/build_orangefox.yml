@@ -4,6 +4,52 @@ on:
   push:
     branches:
       - "fox_16.0"
+    paths-ignore:
+      - "README.md"
+      - ".github/workflows/ci.yml"
+      - ".github/scripts/**"
+  workflow_call:
+    inputs:
+      manifest_branch:
+        description: "OrangeFox sync branch (passed to orangefox_sync.sh --branch)"
+        type: string
+        required: false
+        default: "16.0"
+      build_type:
+        description: "OrangeFox build type (FOX_BUILD_TYPE)"
+        type: string
+        required: false
+        default: "Unofficial"
+      variant:
+        description: "Build variant tag (FOX_VARIANT)"
+        type: string
+        required: false
+        default: "FBEv2"
+      patch_version:
+        description: "Optional integer FOX_MAINTAINER_PATCH_VERSION"
+        type: string
+        required: false
+        default: ""
+      maintainer:
+        description: "Maintainer name (OF_MAINTAINER)"
+        type: string
+        required: false
+        default: "AzyrRuthless"
+      sync_jobs:
+        description: "repo sync clone concurrency"
+        type: string
+        required: false
+        default: "8"
+      create_release:
+        description: "Publish artifacts to a GitHub Release"
+        type: boolean
+        required: false
+        default: true
+      send_to_telegram:
+        description: "Upload artifacts and status to Telegram (requires secrets)"
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       manifest_branch:
@@ -218,6 +264,8 @@ jobs:
           SYNC_JOBS: ${{ inputs.sync_jobs || '8' }}
           GH_ACTOR: ${{ github.actor }}
           GH_ACTOR_ID: ${{ github.actor_id }}
+          BUILD_DATE: ${{ steps.ws.outputs.build_date }}
+          SHORT_SHA: ${{ steps.ws.outputs.short_sha }}
         run: |
           set -euo pipefail
           git config --global user.name "${GH_ACTOR}"
@@ -252,6 +300,16 @@ jobs:
             sleep $((attempt * 60))
             attempt=$((attempt + 1))
           done
+
+          if [[ "${MANIFEST_BRANCH}" == "16.0" && -d "${FOX_DIR}/.repo/manifests" ]]; then
+            python3 "${GITHUB_WORKSPACE}/.github/scripts/upstream_check.py" snapshot-manifest \
+              --manifest-branch "fox_${MANIFEST_BRANCH}" \
+              --src-dir "${FOX_DIR}" \
+              --output "${GITHUB_WORKSPACE}/upstream-state.json" \
+              --summary-output "${GITHUB_WORKSPACE}/upstream-summary.md" \
+              --device-commit "${SHORT_SHA}" \
+              --build-date "${BUILD_DATE}"
+          fi
 
           rm -rf "${FOX_ROOT}/sync" "${FOX_DIR}/.repo"
           df -h "${FOX_DIR}"
@@ -291,6 +349,13 @@ jobs:
               os.makedirs(os.path.dirname(path), exist_ok=True)
               subprocess.run(["git", "clone", "--depth=1", "--single-branch", "--branch", branch, url, path], check=True)
           EOF
+          fi
+
+          if [[ -f "${GITHUB_WORKSPACE}/upstream-state.json" ]]; then
+            python3 "${GITHUB_WORKSPACE}/.github/scripts/upstream_check.py" snapshot-deps \
+              --src-dir "${FOX_DIR}" \
+              --deps-file "${DEPS_FILE}" \
+              --output "${GITHUB_WORKSPACE}/upstream-state.json"
           fi
 
       - name: Apply non-fatal Soong memory tuning patch
@@ -452,10 +517,60 @@ jobs:
           TAG="ofox-miatoll-${BUILD_DATE}-${SHORT_SHA}"
           RELEASE_NOTES=$(printf "Automated OrangeFox fox_%s build for Xiaomi miatoll.\n- Build Type: %s\n- Variant: %s\n- Maintainer: %s\n- Commit: %s" \
             "${MANIFEST_BRANCH}" "${BUILD_TYPE}" "${VARIANT}" "${MAINTAINER}" "${SHORT_SHA}")
+          if [[ -s "${GITHUB_WORKSPACE}/upstream-summary.md" ]]; then
+            RELEASE_NOTES="${RELEASE_NOTES}"$'\n\n'"### Upstream Snapshot"$'\n'"$(cat "${GITHUB_WORKSPACE}/upstream-summary.md")"
+          fi
           gh release create "${TAG}" "${GITHUB_WORKSPACE}/artifacts/"* \
             --title "OrangeFox fox_${MANIFEST_BRANCH} for miatoll (${BUILD_DATE})" \
             --notes "${RELEASE_NOTES}" \
             --prerelease
+
+      - name: Update upstream state branch (ci-state)
+        if: ${{ success() && (github.event_name == 'push' || inputs.create_release) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_DATE: ${{ steps.ws.outputs.build_date }}
+          SHORT_SHA: ${{ steps.ws.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f "${GITHUB_WORKSPACE}/upstream-state.json" ]]; then
+            echo "No upstream-state.json generated; skipping ci-state update."
+            exit 0
+          fi
+
+          STATE_TMP="$(mktemp -d)"
+          trap 'rm -rf "${STATE_TMP}"' EXIT
+          AUTH_B64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          GIT_AUTH=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}")
+          REPO_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+
+          if git "${GIT_AUTH[@]}" clone --depth=1 --single-branch --branch ci-state "${REPO_URL}" "${STATE_TMP}/repo" 2>/dev/null; then
+            cd "${STATE_TMP}/repo"
+          else
+            mkdir -p "${STATE_TMP}/repo"
+            cd "${STATE_TMP}/repo"
+            git init -b ci-state
+            git remote add origin "${REPO_URL}"
+          fi
+
+          cp -f "${GITHUB_WORKSPACE}/upstream-state.json" upstream-state.json
+          if [[ -f "${GITHUB_WORKSPACE}/upstream-summary.md" ]]; then
+            cp -f "${GITHUB_WORKSPACE}/upstream-summary.md" upstream-summary.md
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add upstream-state.json
+          if [[ -f upstream-summary.md ]]; then
+            git add upstream-summary.md
+          fi
+
+          if git diff --cached --quiet; then
+            echo "ci-state is already up to date."
+          else
+            git commit -m "ci: record upstream state (${BUILD_DATE}, ${SHORT_SHA})"
+            git "${GIT_AUTH[@]}" push origin HEAD:refs/heads/ci-state
+          fi
 
       - name: Notify Telegram (optional)
         if: inputs.send_to_telegram && always()
