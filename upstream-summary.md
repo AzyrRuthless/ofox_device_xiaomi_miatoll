@@ -1,6 +1,6 @@
 - `OrangeFox/Manifest@fox_16.0`: `57c0eb5f`
-- `OrangeFox/bootable/Recovery@fox_16.0`: `39d5a53c`
+- `OrangeFox/bootable/Recovery@fox_16.0`: `c8301366`
 - `OrangeFox/system/update_engine@fox_16.0`: `96483a4d`
-- `OrangeFox/system/vold@fox_16.0`: `2e185f26`
-- `OrangeFox/vendor/recovery@main`: `1998cfca`
+- `OrangeFox/system/vold@fox_16.0`: `68e6b68e`
+- `OrangeFox/vendor/recovery@main`: `b901ba93`
 - Total tracked upstream repos: 41
