@@ -35,6 +35,9 @@ on fs
     mkdir /mnt/vendor/persist 0755 root root
     wait /dev/block/bootdevice/by-name/persist 30
     mount ext4 /dev/block/bootdevice/by-name/persist /mnt/vendor/persist noatime nosuid nodev barrier=1
+    mkdir /persist 0755 root root
+    mount none /mnt/vendor/persist /persist bind
+    start qcom-time-fix
 
     # QSEECom & ION device permissions
     chmod 0660 /dev/qseecom
@@ -79,6 +82,7 @@ on property:twrp.all.users.decrypted=true
     stop vendor.qseecomd
     stop gatekeeper-1-0
     stop keymaster-4-1
+    start qcom-time-fix
 
 service vendor.qseecomd /system/bin/start_qseecomd.sh
     class core
@@ -122,6 +126,13 @@ service unified-script /system/bin/unified-script.sh
     seclabel u:r:recovery:s0
 
 service wrapped-key /system/bin/wrappedkey-fix.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
+service qcom-time-fix /system/bin/qcom-time-fix.sh
     user root
     group root
     disabled

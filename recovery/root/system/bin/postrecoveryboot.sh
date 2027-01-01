@@ -12,6 +12,9 @@ set_read_write_partitions() {
 
 F=$(getprop "ro.orangefox.fastbootd")
 if [ "$F" != "1" ]; then
+    if [ -x /system/bin/qcom-time-fix.sh ]; then
+        /system/bin/qcom-time-fix.sh || true
+    fi
     set_read_write_partitions
     if [ -x /sbin/prune_historic_logs.sh ]; then
         /sbin/prune_historic_logs.sh "7"

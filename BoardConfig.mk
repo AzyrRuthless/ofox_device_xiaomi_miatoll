@@ -211,7 +211,8 @@ TW_EXTRA_LANGUAGES := true
 TW_DEFAULT_LANGUAGE := en
 TW_HAS_MTP := true
 RECOVERY_SDCARD_ON_DATA := true
-TARGET_RECOVERY_QCOM_RTC_FIX := true
+# Handled by /system/bin/qcom-time-fix.sh so missing /data/*/time/ats_* never resets clock to 1970
+TARGET_RECOVERY_QCOM_RTC_FIX := false
 TARGET_USES_MKE2FS := true
 TWRP_INCLUDE_LOGCAT := true
 TARGET_USES_LOGD := true
