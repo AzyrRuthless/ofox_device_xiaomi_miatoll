@@ -29,6 +29,6 @@
 /vbmeta_system  emmc    /dev/block/bootdevice/by-name/vbmeta_system                     flags=display="Vbmeta_system";backup=1;flashimg=1
 
 # Removable & internal storage
-/storage        auto    /data/media/0                                                   flags=display="Internal Storage";usermrf;backup=1;canencryptbackup;fsflags="bind,utf8";removable
+/storage        auto    /data/media/0                                                   flags=display="Internal Storage";usermrf;backup=1;canencryptbackup;fsflags="bind,utf8";removable;ignoreblkid
 /usb_otg        auto    /dev/block/sdg1                             /dev/block/sdg      flags=display="USB-Storage";storage;wipeingui;removable;fsflags="utf8"
 /sdcard1        auto    /dev/block/mmcblk0p1                        /dev/block/mmcblk0  flags=display="MicroSD";storage;wipeingui;removable;fsflags="utf8"
