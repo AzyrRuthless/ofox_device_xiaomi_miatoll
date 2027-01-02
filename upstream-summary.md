@@ -1,5 +1,5 @@
 - `OrangeFox/Manifest@fox_16.0`: `57c0eb5f`
-- `OrangeFox/bootable/Recovery@fox_16.0`: `c8301366`
+- `OrangeFox/bootable/Recovery@fox_16.0`: `0c8874af`
 - `OrangeFox/system/update_engine@fox_16.0`: `96483a4d`
 - `OrangeFox/system/vold@fox_16.0`: `68e6b68e`
 - `OrangeFox/vendor/recovery@main`: `b901ba93`

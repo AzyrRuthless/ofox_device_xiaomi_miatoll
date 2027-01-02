@@ -1,12 +1,12 @@
 {
-  "built_at": "20270101-1158",
-  "device_commit": "396244c",
+  "built_at": "20270102-0931",
+  "device_commit": "d58269f",
   "flavor": "orangefox",
   "manifest_branch": "fox_16.0",
   "repos": {
     "OrangeFox/Manifest@fox_16.0": "57c0eb5f6bba9474940d4009cb54388af89ad716",
     "OrangeFox/bionic@fox_16.0": "33fcbd9974be3b3b2899a484f8c0cb8dfa2d5e82",
-    "OrangeFox/bootable/Recovery@fox_16.0": "c830136641780dad034776e1a035b10a8b84bcc4",
+    "OrangeFox/bootable/Recovery@fox_16.0": "0c8874af4a165d62134cb0fe472bd95a4ea4dc24",
     "OrangeFox/build/make@fox_16.0": "2709bd0baf0b2ae2299b5f5654bf5e1b46a26370",
     "OrangeFox/build/soong@fox_16.0": "6dc77879464584ef3f178cae622134ed0bf19e1e",
     "OrangeFox/cts@fox_16.0": "3351fa64bba952382e6727cda63501ed247fe6c0",
